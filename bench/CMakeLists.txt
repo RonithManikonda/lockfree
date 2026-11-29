@@ -18,6 +18,7 @@ set(LOCKFREE_BENCHMARKS
   bench_atomic_stack
   bench_reclamation
   bench_msq
+  bench_locks
   bench_reference
 )
 
