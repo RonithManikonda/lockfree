@@ -1,28 +1,33 @@
 #include <gtest/gtest.h>
 
+#include <lockfree/mcs_lock.hpp>
 #include <lockfree/ticket_spinlock.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <vector>
 
 #include "stress_harness.hpp"
 
 // Contract and mutual-exclusion tests run for every lock type through a
-// typed suite (McsLock joins later); fairness tests are per lock, since only
+// typed suite; fairness tests are per lock, since only
 // the queue locks promise FIFO order.
 
+using lockfree::McsLock;
 using lockfree::TicketSpinlock;
+using lockfree::detail::ScopedTestHook;
 
 namespace {
 
 template <typename Lock>
 class LockTest : public ::testing::Test {};
 
-using Locks = ::testing::Types<TicketSpinlock>;
+using Locks = ::testing::Types<TicketSpinlock, McsLock>;
 TYPED_TEST_SUITE(LockTest, Locks);
 
 TYPED_TEST(LockTest, TryLockOnlyWhenFree) {
@@ -162,6 +167,138 @@ TEST(TicketSpinlock, TryLockDoesNotJumpTheQueue) {
     EXPECT_EQ(lock.queue_length_approx(), 1u);
     lock.unlock();
     waiter.join();
+}
+
+// MCS has no counter to watch, so a waiter reports through the hook that it
+// has swapped itself into tail_, i.e. taken its place in line.
+TEST(McsLock, GrantsInArrivalOrder) {
+    constexpr std::uint32_t waiters = 6;
+    McsLock lock;
+    std::vector<std::uint32_t> order;
+    std::vector<std::thread> pool;
+    std::atomic<std::uint32_t> queued{0};
+
+    lock.lock();
+    for (std::uint32_t i = 0; i < waiters; ++i) {
+        pool.emplace_back([&, i] {
+            {
+                ScopedTestHook hook([&](std::string_view where) {
+                    if (where == "mcs_lock_enqueued") queued.fetch_add(1);
+                });
+                lock.lock();
+            }
+            order.push_back(i); // under the lock
+            lock.unlock();
+        });
+        while (queued.load() != i + 1) std::this_thread::yield();
+    }
+    lock.unlock();
+    for (auto& t : pool) t.join();
+
+    std::vector<std::uint32_t> expected(waiters);
+    for (std::uint32_t i = 0; i < waiters; ++i) expected[i] = i;
+    EXPECT_EQ(order, expected);
+    EXPECT_FALSE(lock.is_locked_approx());
+}
+
+TEST(McsLock, TryLockFailsWhileSomeoneWaits) {
+    McsLock lock;
+    lock.lock();
+    std::atomic<bool> queued{false};
+    std::thread waiter([&] {
+        {
+            ScopedTestHook hook([&](std::string_view where) {
+                if (where == "mcs_lock_enqueued") queued.store(true);
+            });
+            lock.lock();
+        }
+        lock.unlock();
+    });
+    while (!queued.load()) std::this_thread::yield();
+    // Holder and a queued waiter: try_lock must not get in, from any thread.
+    McsLock::Node node;
+    EXPECT_FALSE(lock.try_lock(node));
+    lock.unlock();
+    waiter.join();
+    EXPECT_TRUE(lock.try_lock(node));
+    lock.unlock(node);
+}
+
+// The unlock path that has to wait: the holder finds next == null, but its
+// CAS on tail_ fails because a waiter has exchanged in and not linked yet.
+// The hook stops the waiter right between the two; the holder's unlock must
+// spin until the link appears and then hand off, not return early.
+TEST(McsLock, UnlockWaitsForASuccessorThatHasNotLinkedYet) {
+    McsLock lock;
+    McsLock::Node holder;
+    lock.lock(holder);
+
+    std::atomic<bool> in_gap{false};
+    std::atomic<bool> may_link{false};
+    std::atomic<bool> got_it{false};
+    std::thread waiter([&] {
+        McsLock::Node me;
+        {
+            ScopedTestHook hook([&](std::string_view where) {
+                if (where != "mcs_lock_enqueued") return;
+                in_gap.store(true);
+                while (!may_link.load()) std::this_thread::yield();
+            });
+            lock.lock(me);
+        }
+        got_it.store(true);
+        lock.unlock(me);
+    });
+    while (!in_gap.load()) std::this_thread::yield();
+
+    std::thread unlocker([&] { lock.unlock(holder); });
+    // Give unlock time to read next == null and fail its CAS; it then waits.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_FALSE(got_it.load());
+    may_link.store(true);
+    unlocker.join();
+    waiter.join();
+    EXPECT_TRUE(got_it.load());
+    EXPECT_FALSE(lock.is_locked_approx());
+}
+
+TEST(McsLock, NestedLocksGetSeparateNodes) {
+    // The Lockable form takes a fresh node per held lock, so holding two at
+    // once (and releasing out of order) must work.
+    McsLock a, b;
+    a.lock();
+    b.lock();
+    EXPECT_FALSE(a.try_lock());
+    EXPECT_FALSE(b.try_lock());
+    a.unlock();
+    EXPECT_TRUE(a.try_lock());
+    b.unlock();
+    a.unlock();
+    EXPECT_FALSE(a.is_locked_approx());
+    EXPECT_FALSE(b.is_locked_approx());
+}
+
+class McsLockStress : public lockfree::test::StressTest {};
+
+TEST_F(McsLockStress, ScopedLocksAcrossTwoLocks) {
+    // Explicit nodes on the stack, two locks always taken in the same order,
+    // so the nested case runs under contention too.
+    McsLock outer, inner;
+    std::uint64_t a = 0, b = 0;
+    const std::uint64_t per_thread = lockfree::test::scaled(20'000);
+    lockfree::test::run_stress(6, [&](std::size_t index, lockfree::test::StressRng& rng) {
+        for (std::uint64_t i = 0; i < per_thread; ++i) {
+            McsLock::ScopedLock o(outer);
+            ++a;
+            if ((index + i) % 2 == 0) {
+                McsLock::ScopedLock n(inner);
+                ++b;
+                lockfree::test::maybe_delay(rng);
+            }
+        }
+    });
+    EXPECT_EQ(a, 6 * per_thread);
+    EXPECT_EQ(b, 3 * per_thread);
 }
 
 } // namespace
