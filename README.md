@@ -2,25 +2,45 @@
 
 [![ci](https://github.com/RonithManikonda/lockfree/actions/workflows/ci.yml/badge.svg)](https://github.com/RonithManikonda/lockfree/actions/workflows/ci.yml)
 
-A from-scratch C++20 **concurrent queue library** built to develop deep understanding
-of lock-free programming — paired with a **verification harness** (sanitizers,
-stress tests, linearizability checking, a deterministic scheduler) and a
-**benchmark suite**.
+A from-scratch C++20 **lock-free data structures library**, built to learn
+lock-free programming properly. It comes with a **verification harness**
+(sanitizers, stress tests, a linearizability checker, a deterministic
+interleaving scheduler) and a **benchmark suite** that compares it against a
+mutex and against moodycamel's `ConcurrentQueue`.
+
+Every structure has a design note in [`docs/`](docs/) that explains its
+invariants and justifies each memory ordering. The numbers and what they
+mean are in [docs/results.md](docs/results.md).
 
 ## Status
 
-| Piece | State |
-|-------|-------|
-| `SpscRingBuffer<T, N>` | done: unit + two-thread stress tests, [design notes](docs/spsc_ring_buffer.md) |
-| Stress harness (`test/stress_harness.hpp`) | done: start barrier, seeded per-thread RNG, `LOCKFREE_SEED` / `LOCKFREE_STRESS_SCALE` |
-| Benchmarks (`bench/bench_spsc.cpp`) | SPSC throughput vs a mutex queue, ping-pong latency p50/p99/p99.9 |
-| Verification | `scripts/check.sh` (Debug, TSan, ASan, UBSan); CI on Linux gcc/clang and macOS arm64 |
-| `MpmcQueue<T, N>` | done: unit + producers x consumers stress tests, throughput bench, [design notes](docs/mpmc_queue.md) |
-| `MpscQueue<T>`, `MpscIntrusiveQueue` | done: unit + 1..8 producer stress tests, N:1 throughput bench, [design notes](docs/mpsc_queue.md) |
-| `AtomicStack<T>` | tagged-pointer head + node free list; ABA reproduced on `naive::TreiberStack` and shown fixed; 2..8 thread stress; bench vs a mutex stack, [design notes](docs/atomic_stack.md) |
-| Reclamation, primitives | not started (headers are stubs) |
-| Linearizability checker (`tools/linearizability`) | done: Wing-Gong/Lowe checker run on recorded stress histories, `lin_check` CLI that shrinks failures |
-| Adversarial scheduler (`tools/scheduler`) | done: random, PCT and bounded exhaustive exploration, replayable seeds, shrinking, coverage; finds the Treiber ABA on its own, [design notes](docs/adversarial_scheduler.md) |
+Complete. Each row has unit tests, a multi-threaded stress test, and a run
+under TSan, ASan and UBSan on Linux (GCC and Clang) and macOS arm64.
+
+| Structure / tool | What it is | Notes |
+|---|---|---|
+| `SpscRingBuffer<T, N>` | bounded single-producer/single-consumer ring, cached opposite index | [spsc_ring_buffer.md](docs/spsc_ring_buffer.md) |
+| `MpmcQueue<T, N>` | bounded multi-producer/multi-consumer queue, per-cell sequence numbers (Vyukov) | [mpmc_queue.md](docs/mpmc_queue.md) |
+| `MpscQueue<T>`, `MpscIntrusiveQueue` | unbounded many-to-one queue, one `exchange` per push (Vyukov) | [mpsc_queue.md](docs/mpsc_queue.md) |
+| `AtomicStack<T>` | Treiber stack with tagged pointers; the ABA bug is reproduced first on `naive::TreiberStack` | [atomic_stack.md](docs/atomic_stack.md) |
+| `HazardPointer`, `EpochGuard` | safe memory reclamation: hazard pointers and epoch-based reclamation | [reclamation.md](docs/reclamation.md) |
+| `MichaelScottQueue<T, Reclaimer>` | unbounded MPMC queue on either reclaimer | [michael_scott_queue.md](docs/michael_scott_queue.md) |
+| `SeqLock<T>` | sequence lock for snapshots, data copied through relaxed atomics (no data-race UB) | |
+| `TicketSpinlock`, `McsLock` | FIFO spinlocks, for contrast with `std::mutex` | [locks.md](docs/locks.md) |
+| `AtomicSharedPtr<T>` | lock-free atomic shared pointer with split reference counts | comments in the header |
+| `tools/linearizability` | Wing-Gong/Lowe linearizability checker over recorded histories; `lin_check` CLI shrinks failures | |
+| `tools/scheduler` | mini-Loom: random, PCT and bounded-exhaustive exploration, replayable seeds, shrinking, coverage | [adversarial_scheduler.md](docs/adversarial_scheduler.md) |
+
+## Results in one paragraph
+
+On an Apple M4 Pro (unpinned; details and caveats in
+[docs/results.md](docs/results.md)), the SPSC ring moves **~400 M items/s**
+with a **138 ns** round trip, against ~50 M/s and 2.6 µs for a mutex queue.
+The bounded MPMC queue does **~150 M/s at 1p1c**, 3-9x a mutex and 4-6x
+moodycamel's `ConcurrentQueue` on the same bounded workload. From 4
+producers + 4 consumers up, every queue fights over a few cache lines and a
+plain `std::mutex` wins. The results page explains why, and what each
+structure's cliff looks like.
 
 ## Usage
 
@@ -61,83 +81,82 @@ int main() {
 `optional`) when the queue is full or empty, and the caller decides whether to
 spin, yield, or do something else. `try_emplace(args...)` constructs in place.
 
-## Structures, by tier
+## How it's verified
 
-**Tier 1 — foundations**
-- `SpscRingBuffer<T, N>` — cache-line-padded head/tail, acquire/release, cached-index optimization
-- Baseline benchmark vs `std::mutex` + `std::deque`
+Lock-free bugs hide in rare interleavings and in reorderings that x86
+doesn't do, so no single technique is trusted on its own:
 
-**Tier 2 — contention**
-- `MpscQueue<T>` — intrusive, Vyukov-style, single producer-side CAS
-- `MpmcQueue<T, N>` — bounded, per-slot sequence numbers
-- `AtomicStack<T>` — reproduce ABA first, then fix with tagged pointers
-
-**Tier 3 — reclamation**
-- Hazard pointers, then epoch-based reclamation
-- Unbounded Michael–Scott queue on top of one of them
-
-**Tier 4 — primitives**
-- `SeqLock` — single-writer snapshots
-- Ticket spinlock and MCS lock (for contrast)
-- `AtomicSharedPtr` (stretch goal)
-
-## Verification (non-negotiable)
-
-- TSan + ASan in CI
-- Stress tests with randomized thread counts and delays
-- Linearizability checking via timestamped operation logs (`tools/linearizability`)
-- Exhaustive small-interleaving / model checking for SPSC and MPMC
-- **Adversarial scheduler** (`tools/scheduler`) — a mini-Loom for C++: an atomic-op
-  shim yields to a seed-driven controller so failing runs replay exactly; heuristics
-  preempt right after a CAS, delay inside the reclamation window, widen the ABA gap;
-  failure schedules are shrunk to a minimal breaking interleaving, with coverage output
-- Run the suite on **ARM** (Apple Silicon / Graviton) so x86 TSO doesn't hide a
-  missing acquire/release
+- **Sanitizers.** `scripts/check.sh` builds and tests Debug, TSan, ASan and
+  UBSan configs; CI runs it on Ubuntu (GCC, Clang) and macOS arm64.
+- **ARM.** Development and the macOS CI jobs run on Apple Silicon, which is
+  weakly ordered. A missing acquire/release shows up there, where x86's
+  stronger ordering would hide it.
+- **Stress tests** with seeded random delays (`LOCKFREE_SEED` replays a run,
+  `LOCKFREE_STRESS_SCALE` makes it longer).
+- **Mutation checks.** For each structure, a memory ordering was weakened or
+  a step removed on purpose, to confirm a test actually fails. The design notes
+  record which test catches each one.
+- **Linearizability checking.** Stress runs record timestamped operations,
+  and the checker proves that some legal sequential order explains them (or
+  shrinks a counterexample).
+- **Adversarial scheduler.** The structures use `lockfree::detail::atomic`.
+  In test builds every atomic access becomes a yield point that a seeded
+  controller drives. It found the Treiber ABA bug on its own (PCT, run 417)
+  and a missing hazard-pointer re-check in the MS queue (run 11), and every
+  failure replays exactly from its seed.
 
 ## Benchmarks
 
-- Throughput vs thread count
-- Latency percentiles (p50 / p99 / p99.9 — not means)
-- Thread pinning, cross-socket vs same-socket
-- `perf stat` for cache misses and false sharing
-- Reference comparison vs `moodycamel::ConcurrentQueue` and `boost::lockfree`
+`bench/` holds Google Benchmark suites for each structure, a lock bench up
+to 28 threads, reclamation read/update costs, and `bench_reference`
+(moodycamel, plus `boost::lockfree` when Boost is installed). Throughput is
+reported for the whole group of threads, and latency as p50/p99/p99.9
+percentiles, not means.
+
+```bash
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DLOCKFREE_BUILD_TESTS=OFF -DLOCKFREE_BUILD_TOOLS=OFF
+cmake --build build-release -j
+scripts/plot_bench.py                    # all benches -> docs/results/*.md, *.png, raw/*.json
+scripts/plot_bench.py bench_mpmc --repetitions 5
+```
 
 ## Layout
 
 ```
-include/lockfree/   header-only data structures
-  detail/atomic_ref.hpp   atomic shim (real std::atomic, or scheduler-controlled in test mode)
-test/               GTest unit tests + stress harness
-bench/              Google Benchmark suite
+include/lockfree/       header-only structures
+  detail/atomic_ref.hpp   atomic shim (std::atomic, or scheduler-controlled in test builds)
+  naive/                  deliberately broken versions (pre-fix ABA stack)
+test/                   GTest unit, stress, linearizability and interleaving tests
+bench/                  Google Benchmark suites
 tools/
-  scheduler/          deterministic interleaving controller (mini-Loom)
-  linearizability/    offline linearizability checker
-docs/               per-structure writeup: invariants + memory-ordering justification
+  linearizability/        checker, recorder, lin_check CLI
+  scheduler/              deterministic interleaving controller (mini-Loom)
+scripts/                check.sh (all verification configs), plot_bench.py
+docs/                   per-structure design notes, results.md, results/
 ```
 
-## Build
+## Build and test
 
 ```bash
 cmake -S . -B build
-cmake --build build
-ctest --test-dir build
+cmake --build build -j
+ctest --test-dir build --output-on-failure
 ```
 
-Sanitizers:
+Everything (Debug, TSan, ASan, UBSan) with one pass/fail:
 
 ```bash
-cmake -S . -B build-tsan -DLOCKFREE_SANITIZER=thread && cmake --build build-tsan
-cmake -S . -B build-asan -DLOCKFREE_SANITIZER=address && cmake --build build-asan
+scripts/check.sh            # or e.g. scripts/check.sh tsan asan
 ```
 
-Or run everything (Debug, TSan, ASan, UBSan) and get one pass/fail:
-
-```bash
-scripts/check.sh            # or e.g. scripts/check.sh tsan
-```
+One sanitizer by hand: `-DLOCKFREE_SANITIZER=thread|address|undefined`.
+Options: `LOCKFREE_BUILD_TESTS`, `LOCKFREE_BUILD_BENCH`, `LOCKFREE_BUILD_TOOLS`
+(all ON by default).
 
 ## Requirements
 
 - C++20 compiler (Clang or GCC)
 - CMake >= 3.20
-- GTest and Google Benchmark are fetched automatically if not installed
+- GTest, Google Benchmark and moodycamel's queue are fetched automatically;
+  Boost is optional
+- Python 3 (+ matplotlib for charts) for `scripts/plot_bench.py`
