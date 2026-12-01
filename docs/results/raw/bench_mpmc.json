@@ -1,0 +1,167 @@
+{
+  "context": {
+    "date": "2026-11-30T10:20:25-06:00",
+    "executable": "bench_mpmc",
+    "num_cpus": 14,
+    "mhz_per_cpu": 24,
+    "cpu_scaling_enabled": false,
+    "caches": [
+      {
+        "type": "Data",
+        "level": 1,
+        "size": 65536,
+        "num_sharing": 0
+      },
+      {
+        "type": "Instruction",
+        "level": 1,
+        "size": 131072,
+        "num_sharing": 0
+      },
+      {
+        "type": "Unified",
+        "level": 2,
+        "size": 4194304,
+        "num_sharing": 1
+      }
+    ],
+    "load_avg": [
+      3.24023,
+      4.08496,
+      3.46387
+    ],
+    "library_version": "v1.9.0",
+    "library_build_type": "release",
+    "json_schema_version": 1
+  },
+  "benchmarks": [
+    {
+      "name": "BM_MpmcQueue/real_time/threads:2",
+      "family_index": 0,
+      "per_family_instance_index": 0,
+      "run_name": "BM_MpmcQueue/real_time/threads:2",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 2,
+      "iterations": 57120060,
+      "real_time": 6.7058468448682085,
+      "cpu_time": 6.704859903858643,
+      "time_unit": "ns",
+      "items_per_second": 149123596.6364593,
+      "pinned": 0.0
+    },
+    {
+      "name": "BM_MpmcQueue/real_time/threads:4",
+      "family_index": 0,
+      "per_family_instance_index": 1,
+      "run_name": "BM_MpmcQueue/real_time/threads:4",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 4,
+      "iterations": 20207152,
+      "real_time": 20.132395427408852,
+      "cpu_time": 20.110750886616778,
+      "time_unit": "ns",
+      "items_per_second": 99342376.18227683,
+      "pinned": 0.0
+    },
+    {
+      "name": "BM_MpmcQueue/real_time/threads:8",
+      "family_index": 0,
+      "per_family_instance_index": 2,
+      "run_name": "BM_MpmcQueue/real_time/threads:8",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 8,
+      "iterations": 790976,
+      "real_time": 610.1820715311596,
+      "cpu_time": 610.1373493001051,
+      "time_unit": "ns",
+      "items_per_second": 6555420.400934765,
+      "pinned": 0.0
+    },
+    {
+      "name": "BM_MpmcQueue/real_time/threads:16",
+      "family_index": 0,
+      "per_family_instance_index": 3,
+      "run_name": "BM_MpmcQueue/real_time/threads:16",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 16,
+      "iterations": 519056,
+      "real_time": 619.9441124226897,
+      "cpu_time": 606.1099380413675,
+      "time_unit": "ns",
+      "items_per_second": 12904389.024256831,
+      "pinned": 0.0
+    },
+    {
+      "name": "BM_MutexQueue/real_time/threads:2",
+      "family_index": 1,
+      "per_family_instance_index": 0,
+      "run_name": "BM_MutexQueue/real_time/threads:2",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 2,
+      "iterations": 21749026,
+      "real_time": 18.88343373927317,
+      "cpu_time": 14.339400762130683,
+      "time_unit": "ns",
+      "items_per_second": 52956470.4071925,
+      "pinned": 0.0
+    },
+    {
+      "name": "BM_MutexQueue/real_time/threads:4",
+      "family_index": 1,
+      "per_family_instance_index": 1,
+      "run_name": "BM_MutexQueue/real_time/threads:4",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 4,
+      "iterations": 4735324,
+      "real_time": 90.7357747150262,
+      "cpu_time": 65.08572591864879,
+      "time_unit": "ns",
+      "items_per_second": 22042022.63419692,
+      "pinned": 0.0
+    },
+    {
+      "name": "BM_MutexQueue/real_time/threads:8",
+      "family_index": 1,
+      "per_family_instance_index": 2,
+      "run_name": "BM_MutexQueue/real_time/threads:8",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 8,
+      "iterations": 2995376,
+      "real_time": 142.23509319284602,
+      "cpu_time": 123.08538226920423,
+      "time_unit": "ns",
+      "items_per_second": 28122454.94560682,
+      "pinned": 0.0
+    },
+    {
+      "name": "BM_MutexQueue/real_time/threads:16",
+      "family_index": 1,
+      "per_family_instance_index": 3,
+      "run_name": "BM_MutexQueue/real_time/threads:16",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 16,
+      "iterations": 1895312,
+      "real_time": 240.94441135366293,
+      "cpu_time": 199.453704719856,
+      "time_unit": "ns",
+      "items_per_second": 33202679.219886295,
+      "pinned": 0.0
+    }
+  ]
+}

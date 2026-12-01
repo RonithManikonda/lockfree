@@ -74,7 +74,21 @@ def run_bench(build: Path, bench: str, raw_dir: Path, min_time: str, repetitions
                 "--benchmark_report_aggregates_only=true"]
     print("+", " ".join(cmd), flush=True)
     subprocess.run(cmd, check=True)
+    scrub(out)
     return out
+
+
+def scrub(path: Path) -> None:
+    """Drops the machine name and the local build path from a raw JSON file.
+
+    The files get committed; neither field is needed to read the numbers.
+    """
+    data = json.loads(path.read_text())
+    ctx = data.get("context", {})
+    ctx.pop("host_name", None)
+    if "executable" in ctx:
+        ctx["executable"] = Path(ctx["executable"]).name
+    path.write_text(json.dumps(data, indent=2) + "\n")
 
 
 def parse_name(name: str) -> tuple[str, list[str], int | None]:
