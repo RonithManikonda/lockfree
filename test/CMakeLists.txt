@@ -18,6 +18,7 @@ set(LOCKFREE_TESTS
   test_michael_scott_queue
   test_seqlock
   test_locks
+  test_atomic_shared_ptr
   test_latency_histogram
   test_atomic_backoff
   test_atomic_shim
