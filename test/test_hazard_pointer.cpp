@@ -320,7 +320,9 @@ TEST_F(HazardPointerStress, ReadersNeverSeeAFreedObject) {
             HazardPointer hp;
             std::uint64_t n = 0;
             std::uint64_t local_bad = 0;
-            while (writers_left.load(std::memory_order_acquire) != 0) {
+            // At least one read each, even if the writers finish before this thread
+            // first runs: the last object stays in the slot until after the join.
+            do {
                 Canary* p = hp.protect(slot);
                 if (p->canary != Canary::kAlive || p->value > swaps) ++local_bad;
                 lockfree::test::maybe_delay(rng);
@@ -328,7 +330,7 @@ TEST_F(HazardPointerStress, ReadersNeverSeeAFreedObject) {
                 if (p->canary != Canary::kAlive) ++local_bad;
                 hp.reset();
                 ++n;
-            }
+            } while (writers_left.load(std::memory_order_acquire) != 0);
             bad.fetch_add(local_bad, std::memory_order_relaxed);
             reads.fetch_add(n, std::memory_order_relaxed);
         }

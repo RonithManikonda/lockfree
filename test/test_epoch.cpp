@@ -259,14 +259,16 @@ TEST_F(EpochStress, ReadersNeverSeeAFreedObject) {
         } else {
             std::uint64_t n = 0;
             std::uint64_t local_bad = 0;
-            while (writers_left.load(std::memory_order_acquire) != 0) {
+            // At least one read each, even if the writers finish before this thread
+            // first runs: the last object stays in the slot until after the join.
+            do {
                 EpochGuard guard;
                 Canary* p = slot.load(std::memory_order_acquire);
                 if (p->canary != Canary::kAlive || p->value > swaps) ++local_bad;
                 lockfree::test::maybe_delay(rng);
                 if (p->canary != Canary::kAlive) ++local_bad;
                 ++n;
-            }
+            } while (writers_left.load(std::memory_order_acquire) != 0);
             bad.fetch_add(local_bad, std::memory_order_relaxed);
             reads.fetch_add(n, std::memory_order_relaxed);
         }
